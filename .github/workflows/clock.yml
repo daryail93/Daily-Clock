@@ -6,7 +6,7 @@ name: clock
 # How it keeps time without relying on GitHub's cron: one run is always waiting. Each run
 # sleeps until 10:00 Asia/Jerusalem (or at most 5h45m), starts the next run of itself, and
 # at 10:00 starts the report. The cron below only restarts the chain if a run is ever lost.
-# The report workflow is called with mode=auto, which sends at most once per day, so an
+# Every run (not only the 10:00 one) calls the report workflow with mode=auto, which sends at most once per day, so an
 # extra call can never cause a duplicate.
 #
 # Needs one secret: REPORT_TOKEN = fine-grained token, repository daryail93/rabbit-media
@@ -40,12 +40,13 @@ jobs:
           echo "Next report: $(TZ=Asia/Jerusalem date -d "@$target") ($((left / 60)) min)"
           if [ "$left" -le "$max" ]; then
             sleep "$left"; sleep 20
-            echo "fire=true" >> "$GITHUB_OUTPUT"
           else
             sleep "$max"
           fi
+      # Every run calls the report in mode=auto: at 10:00 this sends it; on the other runs it is
+      # a free catch-up try (sends only 10:00-21:59 if nothing went out yet today) and a check
+      # that REPORT_TOKEN still works.
       - name: Start the daily report
-        if: steps.wait.outputs.fire == 'true'
         env:
           GH_TOKEN: ${{ secrets.REPORT_TOKEN }}
         run: |
