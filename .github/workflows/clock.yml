@@ -1,0 +1,68 @@
+name: clock
+# 10:00 Israel-time clock for the Rabbit Media daily report.
+# Lives in its own PUBLIC repository (Actions minutes are free there) and only starts the
+# daily-report workflow in the private repo. It never sees report data or Affise/Telegram secrets.
+#
+# How it keeps time without relying on GitHub's cron: one run is always waiting. Each run
+# sleeps until 10:00 Asia/Jerusalem (or at most 5h45m), starts the next run of itself, and
+# at 10:00 starts the report. The cron below only restarts the chain if a run is ever lost.
+# The report workflow is called with mode=auto, which sends at most once per day, so an
+# extra call can never cause a duplicate.
+#
+# Needs one secret: REPORT_TOKEN = fine-grained token, repository daryail93/rabbit-media
+# only, permission "Actions: Read and write".
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "41 0,4,8,12,16,20 * * *"
+concurrency:
+  group: clock
+  cancel-in-progress: true
+permissions:
+  actions: write
+  contents: read
+jobs:
+  tick:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    steps:
+      - name: Wait for 10:00 Israel time
+        id: wait
+        run: |
+          now=$(date +%s)
+          today=$(TZ=Asia/Jerusalem date -d "@$now" +%F)
+          target=$(TZ=Asia/Jerusalem date -d "$today 10:00" +%s)
+          if [ "$target" -le "$now" ]; then
+            tomorrow=$(TZ=Asia/Jerusalem date -d "@$((now + 86400))" +%F)
+            target=$(TZ=Asia/Jerusalem date -d "$tomorrow 10:00" +%s)
+          fi
+          left=$((target - now)); max=$((345 * 60))
+          echo "Next report: $(TZ=Asia/Jerusalem date -d "@$target") ($((left / 60)) min)"
+          if [ "$left" -le "$max" ]; then
+            sleep "$left"; sleep 20
+            echo "fire=true" >> "$GITHUB_OUTPUT"
+          else
+            sleep "$max"
+          fi
+      - name: Start the daily report
+        if: steps.wait.outputs.fire == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.REPORT_TOKEN }}
+        run: |
+          for i in 1 2 3 4 5 6; do
+            gh api -X POST repos/daryail93/rabbit-media/actions/workflows/daily-report.yml/dispatches \
+              -f ref=main -f 'inputs[mode]=auto' && { echo "Report started"; exit 0; }
+            sleep $((i * 20))
+          done
+          echo "::error::Could not start the report (check REPORT_TOKEN)"; exit 1
+      - name: Start the next wait
+        if: success() || failure()   # not when cancelled: a newer run already took over
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for i in 1 2 3 4 5 6; do
+            gh api -X POST "repos/${{ github.repository }}/actions/workflows/clock.yml/dispatches" \
+              -f ref="${{ github.ref_name }}" && exit 0
+            sleep $((i * 20))
+          done
+          exit 1
