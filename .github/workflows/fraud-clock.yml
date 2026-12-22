@@ -8,6 +8,9 @@ name: fraud-clock
 # To stop the alerts: Actions -> fraud-clock -> Disable workflow, and cancel the active run.
 on:
   workflow_dispatch:
+  push:  # a change to this file restarts the clock with the new version
+    branches: [main]
+    paths: [.github/workflows/fraud-clock.yml]
   schedule:
     - cron: "23 1,5,9,13,17,21 * * *"
 concurrency:
